@@ -1,0 +1,62 @@
+---
+- name: Install Nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+
+- name: Ensure /etc/nginx/cloudforge.d exists
+  ansible.builtin.file:
+    path: /etc/nginx/cloudforge.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure /var/www/cloudforge exists
+  ansible.builtin.file:
+    path: "{{ cloudforge_web_dir }}"
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0755"
+
+- name: Deploy main nginx.conf with cloudforge.d include
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/nginx.conf
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Remove default Nginx site if present
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Copy CloudForge control-plane site config
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../nginx/control-plane.conf"
+    dest: /etc/nginx/sites-available/cloudforge.conf
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Enable CloudForge control-plane site
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/cloudforge.conf
+    dest: /etc/nginx/sites-enabled/cloudforge.conf
+    state: link
+  notify: Reload nginx
+
+- name: Copy Command Center frontend index.html
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../web/index.html"
+    dest: "{{ cloudforge_web_dir }}/index.html"
+    owner: www-data
+    group: www-data
+    mode: "0644"
+
+- name: Ensure Nginx service is running and enabled
+  ansible.builtin.service:
+    name: nginx
+    state: started
+    enabled: true

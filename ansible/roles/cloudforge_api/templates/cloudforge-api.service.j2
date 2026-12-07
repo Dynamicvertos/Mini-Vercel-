@@ -1,0 +1,18 @@
+[Unit]
+Description=CloudForge Deploy Engine Control Plane API
+After=network.target docker.service nginx.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User={{ cloudforge_user }}
+Group={{ cloudforge_user }}
+WorkingDirectory={{ cloudforge_app_dir }}
+EnvironmentFile=/etc/cloudforge.env
+ExecStart=/usr/bin/node {{ cloudforge_app_dir }}/src/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

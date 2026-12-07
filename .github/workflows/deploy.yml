@@ -1,0 +1,104 @@
+name: CloudForge CI/CD Pipeline
+
+on:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      terraform: ${{ steps.filter.outputs.terraform }}
+      ansible: ${{ steps.filter.outputs.ansible }}
+      api: ${{ steps.filter.outputs.api }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: filter
+        run: |
+          CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "terraform/ ansible/ api/ web/")
+          echo "terraform=$(echo "$CHANGED" | grep -q '^terraform/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "ansible=$(echo "$CHANGED" | grep -q '^ansible/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "api=$(echo "$CHANGED" | grep -q '^api/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "web=$(echo "$CHANGED" | grep -q '^web/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  terraform:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.terraform == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    outputs:
+      public_ip: ${{ steps.tf_out.outputs.public_ip }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ap-south-1
+      - name: Terraform Init & Apply
+        working-directory: terraform
+        run: |
+          terraform init
+          terraform plan -out=tfplan -var="environment=${{ github.ref_name == 'main' && 'prod' || 'dev' }}"
+          terraform apply -auto-approve tfplan
+          terraform output -json > ../tf-outputs.json
+      - id: tf_out
+        working-directory: terraform
+        run: echo "public_ip=$(terraform output -raw public_ip)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terraform-outputs
+          path: tf-outputs.json
+
+  ansible-deploy:
+    needs: [detect-changes, terraform]
+    if: always() && (needs.terraform.result == 'success' || needs.terraform.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/cloudforge.pem
+          chmod 600 ~/.ssh/cloudforge.pem
+      - name: Run Ansible Playbook
+        env:
+          ANSIBLE_HOST_KEY_CHECKING: "False"
+          CF_JWT_SECRET: ${{ secrets.CF_JWT_SECRET }}
+          CF_ENCRYPTION_KEY: ${{ secrets.CF_ENCRYPTION_KEY }}
+          CF_INVITE_CODE: ${{ secrets.CF_INVITE_CODE }}
+        run: |
+          HOST_IP="${{ needs.terraform.outputs.public_ip || secrets.EC2_HOST }}"
+          printf "[cloudforge]\n%s ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/cloudforge.pem\n" "$HOST_IP" > ansible/inventory.ini
+          ansible-playbook -i ansible/inventory.ini ansible/setup.yml | tee ansible-run.log
+      - name: Sync web/index.html & write state JSONs on EC2
+        run: |
+          HOST_IP="${{ needs.terraform.outputs.public_ip || secrets.EC2_HOST }}"
+          scp -i ~/.ssh/cloudforge.pem -o StrictHostKeyChecking=no web/index.html ubuntu@"$HOST_IP":/tmp/index.html
+          ssh -i ~/.ssh/cloudforge.pem -o StrictHostKeyChecking=no ubuntu@"$HOST_IP" "sudo mv /tmp/index.html /var/www/cloudforge/index.html && sudo chown www-data:www-data /var/www/cloudforge/index.html"
+          curl -fsS --retry 5 --retry-delay 3 "http://$HOST_IP/api/health"
+      - name: Write Terraform & Ansible state JSON for /api/system/*
+        if: always()
+        run: |
+          HOST_IP="${{ needs.terraform.outputs.public_ip || secrets.EC2_HOST }}"
+          node -e "
+            const fs = require('fs');
+            const log = fs.existsSync('ansible-run.log') ? fs.readFileSync('ansible-run.log','utf8') : '';
+            const m = log.match(/ok=(\d+)\s+changed=(\d+)\s+unreachable=(\d+)\s+failed=(\d+)/);
+            const recap = m ? {ok:+m[1],changed:+m[2],unreachable:+m[3],failed:+m[4]} : {ok:0,changed:0,unreachable:0,failed:0};
+            fs.writeFileSync('ansible-last-run.json', JSON.stringify({lastRun:new Date().toISOString(),recap,tasks:[]}));
+          "
+          scp -i ~/.ssh/cloudforge.pem -o StrictHostKeyChecking=no ansible-last-run.json ubuntu@"$HOST_IP":/tmp/ansible-last-run.json
+          ssh -i ~/.ssh/cloudforge.pem -o StrictHostKeyChecking=no ubuntu@"$HOST_IP" "sudo mv /tmp/ansible-last-run.json /var/cloudforge/state/ansible-last-run.json"

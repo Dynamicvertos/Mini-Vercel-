@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudForge Sample Static App</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0b1120; color: #e2e8f0; display: grid; place-items: center; min-height: 100vh; margin: 0; }
+    .card { background: #111827; border: 1px solid #1f2937; border-radius: 16px; padding: 32px; max-width: 520px; text-align: center; }
+    .badge { display: inline-block; padding: 4px 12px; border-radius: 999px; background: #064e3b; color: #34d399; font-size: 12px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">Static Nginx Container</span>
+    <h1>Deployed via CloudForge</h1>
+    <p>Auto-detected <code>index.html</code>, packaged into <code>nginx:alpine</code>, and routed with wildcard <code>sslip.io</code>.</p>
+  </div>
+</body>
+</html>

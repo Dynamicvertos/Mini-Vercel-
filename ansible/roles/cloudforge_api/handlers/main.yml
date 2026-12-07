@@ -1,0 +1,9 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart cloudforge-api
+  ansible.builtin.service:
+    name: cloudforge-api
+    state: restarted

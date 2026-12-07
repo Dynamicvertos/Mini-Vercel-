@@ -1,0 +1,27 @@
+# Terraform state, provider binaries & local tfvars
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tf-outputs.json
+terraform/terraform.tfvars
+
+# Secrets, SSH keys & environment files
+.env
+.env.*
+*.pem
+*.key
+
+# Node & Python artifacts
+node_modules/
+__pycache__/
+*.pyc
+
+# Runtime SQLite DB & build caches
+*.db
+*.sqlite
+*.sqlite3
+builds/
+logs/
+.DS_Store
+Thumbs.db

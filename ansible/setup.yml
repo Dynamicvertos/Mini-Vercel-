@@ -1,0 +1,18 @@
+---
+- name: Configure CloudForge Control Plane & Deploy Engine Host
+  hosts: cloudforge
+  become: true
+
+  vars:
+    cloudforge_user: cloudforge
+    cloudforge_app_dir: /opt/cloudforge/api
+    cloudforge_web_dir: /var/www/cloudforge
+    cloudforge_data_dir: /var/cloudforge
+    cloudforge_port: 4000
+    public_ip: "{{ ansible_host }}"
+
+  roles:
+    - common
+    - docker
+    - nginx
+    - cloudforge_api

@@ -1,0 +1,25 @@
+# Per-app upstream + server block template rendered by api/src/nginx.js
+upstream cf_{{SLUG_UNDERSCORE}} {
+{{ALGO_DIRECTIVE}}    {{UPSTREAM_SERVERS}}
+}
+
+server {
+    listen 80;
+    server_name {{SLUG}}.{{PUBLIC_IP}}.sslip.io;
+
+    access_log /var/log/nginx/cloudforge_access.log cloudforge_log;
+
+    location / {
+        proxy_pass http://cf_{{SLUG_UNDERSCORE}};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_next_upstream error timeout http_502 http_503;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+    }
+}

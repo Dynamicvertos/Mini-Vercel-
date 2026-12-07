@@ -1,0 +1,92 @@
+---
+- name: Ensure cloudforge system user exists and belongs to docker and adm groups
+  ansible.builtin.user:
+    name: "{{ cloudforge_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    groups: docker,adm
+    append: true
+    create_home: false
+
+- name: Create CloudForge directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ cloudforge_app_dir }}", owner: "{{ cloudforge_user }}", group: "{{ cloudforge_user }}", mode: "0755" }
+    - { path: "{{ cloudforge_data_dir }}", owner: "{{ cloudforge_user }}", group: "{{ cloudforge_user }}", mode: "0750" }
+    - { path: "{{ cloudforge_data_dir }}/builds", owner: "{{ cloudforge_user }}", group: "{{ cloudforge_user }}", mode: "0750" }
+    - { path: "{{ cloudforge_data_dir }}/state", owner: "{{ cloudforge_user }}", group: "{{ cloudforge_user }}", mode: "0755" }
+
+- name: Allow cloudforge user to write per-app Nginx configs in /etc/nginx/cloudforge.d
+  ansible.builtin.file:
+    path: /etc/nginx/cloudforge.d
+    state: directory
+    owner: "{{ cloudforge_user }}"
+    group: root
+    mode: "0755"
+
+- name: Install restricted sudoers drop-in for nginx -t and nginx -s reload only
+  ansible.builtin.template:
+    src: sudoers-cloudforge.j2
+    dest: /etc/sudoers.d/cloudforge-nginx
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "/usr/sbin/visudo -cf %s"
+
+- name: Copy CloudForge Deploy Engine API source files
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../api/"
+    dest: "{{ cloudforge_app_dir }}/"
+    owner: "{{ cloudforge_user }}"
+    group: "{{ cloudforge_user }}"
+    mode: "0644"
+    directory_mode: "0755"
+  notify: Restart cloudforge-api
+
+- name: Install Node.js production dependencies (better-sqlite3, express)
+  ansible.builtin.command:
+    cmd: npm install --omit=dev
+    chdir: "{{ cloudforge_app_dir }}"
+  args:
+    creates: "{{ cloudforge_app_dir }}/node_modules/better-sqlite3"
+  environment:
+    HOME: /tmp
+  become: true
+
+- name: Ensure API node_modules owned by cloudforge user
+  ansible.builtin.file:
+    path: "{{ cloudforge_app_dir }}"
+    owner: "{{ cloudforge_user }}"
+    group: "{{ cloudforge_user }}"
+    recurse: true
+
+- name: Write CloudForge API environment file from template
+  ansible.builtin.template:
+    src: cloudforge.env.j2
+    dest: /etc/cloudforge.env
+    owner: root
+    group: "{{ cloudforge_user }}"
+    mode: "0640"
+  notify: Restart cloudforge-api
+
+- name: Install systemd unit for cloudforge-api
+  ansible.builtin.template:
+    src: cloudforge-api.service.j2
+    dest: /etc/systemd/system/cloudforge-api.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart cloudforge-api
+
+- name: Ensure cloudforge-api service is started and enabled
+  ansible.builtin.service:
+    name: cloudforge-api
+    state: started
+    enabled: true
